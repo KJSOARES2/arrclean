@@ -94,6 +94,44 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
 
 
+def _run_migrations(sync_conn) -> None:
+    """Add any newly introduced columns to existing database tables if missing."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(sync_conn)
+    existing_tables = set(inspector.get_table_names())
+
+    if "duplicate_records" in existing_tables:
+        rec_cols = {col["name"] for col in inspector.get_columns("duplicate_records")}
+        if "audio_languages" not in rec_cols:
+            try:
+                sync_conn.execute(
+                    text("ALTER TABLE duplicate_records ADD COLUMN audio_languages VARCHAR(256)")
+                )
+                logger.info("Migrated duplicate_records: added audio_languages column")
+            except Exception as e:
+                logger.warning("Migration warning for duplicate_records.audio_languages: %s", e)
+
+    if "duplicate_pairs" in existing_tables:
+        pair_cols = {col["name"] for col in inspector.get_columns("duplicate_pairs")}
+        if "auto_approved" not in pair_cols:
+            try:
+                sync_conn.execute(
+                    text("ALTER TABLE duplicate_pairs ADD COLUMN auto_approved BOOLEAN DEFAULT 0 NOT NULL")
+                )
+                logger.info("Migrated duplicate_pairs: added auto_approved column")
+            except Exception as e:
+                logger.warning("Migration warning for duplicate_pairs.auto_approved: %s", e)
+        if "edition_mismatch" not in pair_cols:
+            try:
+                sync_conn.execute(
+                    text("ALTER TABLE duplicate_pairs ADD COLUMN edition_mismatch BOOLEAN DEFAULT 0 NOT NULL")
+                )
+                logger.info("Migrated duplicate_pairs: added edition_mismatch column")
+            except Exception as e:
+                logger.warning("Migration warning for duplicate_pairs.edition_mismatch: %s", e)
+
+
 async def init_db() -> None:
     """Create all tables that don't yet exist.
 
@@ -102,6 +140,7 @@ async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_run_migrations)
     logger.info("Database tables verified / created.")
 
 

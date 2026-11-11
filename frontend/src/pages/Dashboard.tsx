@@ -20,6 +20,10 @@ import {
   Activity,
   ArrowUpRight,
   Sparkles,
+  Download,
+  Send,
+  Database,
+  CheckCircle2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Header } from '../components/Header';
@@ -61,6 +65,20 @@ export const Dashboard: React.FC = () => {
     refreshHistory();
     refreshBreakdown();
     refreshActivity();
+  };
+
+  const [digestStatus, setDigestStatus] = React.useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+
+  const handleSendDigest = async () => {
+    try {
+      setDigestStatus('sending');
+      await api.sendDigestReport();
+      setDigestStatus('sent');
+      setTimeout(() => setDigestStatus('idle'), 4000);
+    } catch {
+      setDigestStatus('error');
+      setTimeout(() => setDigestStatus('idle'), 4000);
+    }
   };
 
   const isScanning = Boolean(stats?.active_scan);
@@ -179,6 +197,80 @@ export const Dashboard: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Host Storage Pool & Operations Card */}
+        {stats?.host_storage && (
+          <div className="glass-card p-4 sm:p-6 border-slate-800">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Database className="w-5 h-5 text-indigo-400" />
+                  <h2 className="text-base font-bold text-white tracking-tight">
+                    Host Storage Pool Telemetry
+                  </h2>
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    {stats.host_storage.path}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Monitored pool: {formatBytes(stats.host_storage.used_bytes)} used of {formatBytes(stats.host_storage.total_bytes)} total capacity ({formatBytes(stats.host_storage.free_bytes)} free)
+                </p>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <a
+                  href={api.exportDuplicatesCsvUrl()}
+                  download="arrclean_duplicate_history.csv"
+                  className="btn-secondary text-xs flex items-center space-x-1.5 py-2 px-3"
+                  title="Export complete duplicate history as CSV"
+                >
+                  <Download className="w-4 h-4 text-slate-300" />
+                  <span>Export CSV</span>
+                </a>
+
+                <button
+                  onClick={handleSendDigest}
+                  disabled={digestStatus === 'sending'}
+                  className="btn-secondary text-xs flex items-center space-x-1.5 py-2 px-3 disabled:opacity-50"
+                  title="Dispatch summary digest to configured notification channels"
+                >
+                  {digestStatus === 'sent' ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      <span className="text-emerald-400">Digest Sent!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-4 h-4 text-indigo-400" />
+                      <span>{digestStatus === 'sending' ? 'Sending...' : 'Send Digest'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Storage Progress Bar */}
+            <div className="mt-4 space-y-1.5">
+              <div className="flex justify-between text-xs font-mono text-slate-400">
+                <span>Usage: {stats.host_storage.percent_used}%</span>
+                <span>{Math.round((100 - stats.host_storage.percent_used) * 10) / 10}% Available</span>
+              </div>
+              <div className="w-full bg-slate-800 rounded-full h-3 overflow-hidden p-0.5 border border-slate-700/60">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    stats.host_storage.percent_used > 90
+                      ? 'bg-rose-500'
+                      : stats.host_storage.percent_used > 80
+                      ? 'bg-amber-500'
+                      : 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                  }`}
+                  style={{ width: `${Math.min(100, stats.host_storage.percent_used)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 2. 30-Day Storage Reclaimed Area Chart */}
         <div className="glass-card p-4 sm:p-6">

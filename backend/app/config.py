@@ -102,6 +102,62 @@ class Settings(BaseSettings):
         default=True,
         description="Consolidate editions (e.g. Theatrical vs Director's Cut) during dedup.",
     )
+    EXCLUDE_EDITION_MISMATCH: bool = Field(
+        default=True,
+        description="When True, files with different editions (e.g. Director's Cut vs Theatrical) will not be paired as duplicates.",
+    )
+    EXCLUDED_TAGS: str = Field(
+        default="",
+        description="Comma-separated Radarr/Sonarr tags to exclude from deduplication (e.g. 'keep-both,archive').",
+    )
+    EXCLUDED_PATHS: str = Field(
+        default="",
+        description="Comma-separated path substrings to exclude from deduplication.",
+    )
+
+    # ── Recycle Bin / Soft Deletion ─────────────────────────────────────
+    RECYCLE_BIN_ENABLED: bool = Field(
+        default=False,
+        description="When True, deleted files are moved to recycle bin directory instead of unlinked permanently.",
+    )
+    RECYCLE_BIN_PATH: str = Field(
+        default="./data/recycle_bin",
+        description="Directory where recycled files are stored.",
+    )
+    RECYCLE_BIN_RETENTION_DAYS: int = Field(
+        default=14,
+        description="Days to keep recycled items before auto-pruning.",
+    )
+
+    # ── Auto-Approval ───────────────────────────────────────────────────
+    AUTO_APPROVE_ENABLED: bool = Field(
+        default=False,
+        description="When True, duplicates meeting the confidence threshold are automatically marked APPROVED.",
+    )
+    AUTO_APPROVE_THRESHOLD: int = Field(
+        default=200,
+        description="Minimum quality score difference required for auto-approval.",
+    )
+
+    # ── Language & Custom Format Preferences ────────────────────────────
+    PREFER_ARR_CF_SCORE: bool = Field(
+        default=True,
+        description="When True, custom format scores from Radarr/Sonarr carry dominant weight.",
+    )
+    WEIGHT_DUAL_AUDIO: float = Field(
+        default=1.0,
+        description="Bonus weight for dual-audio or preferred language files.",
+    )
+    PREFERRED_AUDIO_LANGS: str = Field(
+        default="eng,jpn",
+        description="Comma-separated preferred audio languages (e.g. 'eng,jpn').",
+    )
+
+    # ── Storage Monitoring ──────────────────────────────────────────────
+    STORAGE_PATH_MONITORED: str = Field(
+        default="/data",
+        description="Host/container filesystem mount path to monitor storage pool metrics for.",
+    )
 
     # ── Quality weight overrides ────────────────────────────────────────
     WEIGHT_RESOLUTION: float = Field(default=1.0, description="Weight for resolution scoring.")

@@ -136,15 +136,34 @@ class DedupScanner:
         self.session_factory = session_factory
         self.settings = settings or get_settings()
 
+        pref_langs = [l.strip() for l in self.settings.PREFERRED_AUDIO_LANGS.split(",") if l.strip()]
         weights = QualityWeights(
             resolution=self.settings.WEIGHT_RESOLUTION,
             hdr=self.settings.WEIGHT_HDR,
             source=self.settings.WEIGHT_SOURCE,
             audio=self.settings.WEIGHT_AUDIO,
             codec=self.settings.WEIGHT_CODEC,
+            dual_audio=self.settings.WEIGHT_DUAL_AUDIO,
+            prefer_arr_cf_score=self.settings.PREFER_ARR_CF_SCORE,
+            preferred_languages=pref_langs,
         )
         self.scorer = quality_scorer or QualityScorer(weights=weights)
         self.inspector = media_inspector or MediaInspector()
+
+    def _is_path_excluded(self, file_path: str) -> bool:
+        """Check if file_path matches any configured path exclusion pattern."""
+        if not self.settings.EXCLUDED_PATHS or not file_path:
+            return False
+        excluded_parts = [p.strip().lower() for p in self.settings.EXCLUDED_PATHS.split(",") if p.strip()]
+        f_lower = file_path.lower()
+        return any(ex in f_lower for ex in excluded_parts)
+
+    def _matches_excluded_tags(self, item_tags: list[str]) -> bool:
+        """Check if any tag attached to an item matches EXCLUDED_TAGS."""
+        if not self.settings.EXCLUDED_TAGS or not item_tags:
+            return False
+        excluded = {t.strip().lower() for t in self.settings.EXCLUDED_TAGS.split(",") if t.strip()}
+        return any(t.lower() in excluded for t in item_tags if t)
 
     async def run_full_scan(self, job_type: JobType = JobType.FULL_SCAN) -> dict[str, Any]:
         """Execute a full deduplication scan across configured services.
@@ -246,6 +265,11 @@ class DedupScanner:
 
                     await session.flush()
 
+                    initial_status = (
+                        DuplicatePairStatus.APPROVED
+                        if pair_data.get("auto_approved")
+                        else DuplicatePairStatus.PENDING_REVIEW
+                    )
                     dup_pair = DuplicatePair(
                         media_type=pair_data["media_type"],
                         title=pair_data["title"],
@@ -253,9 +277,11 @@ class DedupScanner:
                         tvdb_id=pair_data.get("tvdb_id"),
                         winner_record_id=winner_rec.id,
                         loser_record_id=loser_rec.id,
-                        status=DuplicatePairStatus.PENDING_REVIEW,
+                        status=initial_status,
                         action_taken=ActionTaken.NONE,
                         space_saved_bytes=loser_rec.file_size_bytes,
+                        auto_approved=pair_data.get("auto_approved", False),
+                        edition_mismatch=pair_data.get("edition_mismatch", False),
                         created_at=_utcnow(),
                     )
                     session.add(dup_pair)
@@ -349,10 +375,21 @@ class DedupScanner:
 
         # Also cross-check Radarr for movies with multiple files or orphaned files
         radarr_movie_map: dict[int, dict[str, Any]] = {}
+        radarr_tag_map: dict[int, str] = {}
         if self.services.radarr.is_configured:
             try:
+                try:
+                    r_tags = await self.services.radarr.get_tags()
+                    radarr_tag_map = {t["id"]: t.get("label", "") for t in r_tags if "id" in t}
+                except Exception as tag_err:
+                    logger.debug("Could not fetch Radarr tags: %s", tag_err)
+
                 radarr_movies = await self.services.radarr.get_movies()
                 for m in radarr_movies:
+                    m_tags = [radarr_tag_map.get(tid, "") for tid in m.get("tags", [])]
+                    if self._matches_excluded_tags(m_tags):
+                        continue
+
                     tmdb = m.get("tmdbId")
                     if tmdb:
                         radarr_movie_map[tmdb] = m
@@ -375,6 +412,7 @@ class DedupScanner:
                                         "file_size": f.get("size", 0),
                                         "resolution": f.get("quality", {}).get("quality", {}).get("name"),
                                         "custom_format_score": f.get("customFormatScore", 0),
+                                        "edition": f.get("edition"),
                                     }
                                     for f in files
                                     if f.get("path")
@@ -397,14 +435,12 @@ class DedupScanner:
             evaluated_candidates: list[dict[str, Any]] = []
             for item in file_items:
                 f_path = item["file_path"]
+                if self._is_path_excluded(f_path):
+                    continue
 
                 # MediaInspector fallback when stream attributes are unknown or basic SDR
-                if os.path.exists(f_path) and (
-                    not item.get("resolution")
-                    or not item.get("hdr_format")
-                    or item.get("hdr_format") == "SDR"
-                    or not item.get("audio_codec")
-                ):
+                detected_audio_tracks: list[dict[str, Any]] = []
+                if os.path.exists(f_path):
                     try:
                         inspected = await self.inspector.inspect_file(f_path)
                         v_info = inspected.get("video", {})
@@ -416,14 +452,18 @@ class DedupScanner:
                             item["video_codec"] = v_info.get("codec")
                         if not item.get("bitrate") and v_info.get("bitrate_kbps"):
                             item["bitrate"] = v_info.get("bitrate_kbps") * 1000
-                        if inspected.get("audio_tracks") and not item.get("audio_codec"):
-                            item["audio_codec"] = inspected["audio_tracks"][0].get("codec")
+                        detected_audio_tracks = inspected.get("audio_tracks", [])
+                        if detected_audio_tracks and not item.get("audio_codec"):
+                            item["audio_codec"] = detected_audio_tracks[0].get("codec")
                     except Exception as inspect_err:
                         logger.debug("Media inspection fallback on %s: %s", f_path, inspect_err)
 
                 # Extract or inspect technical details
                 file_size = item.get("file_size") or (os.path.getsize(f_path) if os.path.exists(f_path) else 0)
-                edition = self.scorer.parse_edition(os.path.basename(f_path))
+                edition = item.get("edition") or self.scorer.parse_edition(os.path.basename(f_path))
+
+                # Audio languages & dual audio
+                audio_langs, has_dual = self.scorer.parse_audio_languages(detected_audio_tracks)
 
                 # Hardlink & Torrent info
                 is_hl = HardlinkUtils.is_hardlinked(f_path) if os.path.exists(f_path) else False
@@ -457,6 +497,8 @@ class DedupScanner:
                     custom_format_score=cf_score,
                     edition=edition,
                     file_size_bytes=file_size,
+                    audio_languages=audio_langs,
+                    has_dual_audio=has_dual,
                 )
 
                 score = self.scorer.calculate_composite_score(quality_info)
@@ -474,6 +516,7 @@ class DedupScanner:
                         "hdr_format": quality_info.hdr_format.name,
                         "source_type": quality_info.source_type.name,
                         "audio_codec": quality_info.audio_codec.name,
+                        "audio_languages": ",".join(audio_langs) if audio_langs else None,
                         "video_codec": quality_info.video_codec.name,
                         "video_bitrate": quality_info.video_bitrate_kbps * 1000,
                         "custom_format_score": cf_score,
@@ -510,10 +553,20 @@ class DedupScanner:
 
         # Find series in Sonarr and build lookup map
         sonarr_title_map: dict[str, dict[str, Any]] = {}
+        sonarr_tag_map: dict[int, str] = {}
         if self.services.sonarr.is_configured:
             try:
+                try:
+                    s_tags = await self.services.sonarr.get_tags()
+                    sonarr_tag_map = {t["id"]: t.get("label", "") for t in s_tags if "id" in t}
+                except Exception as tag_err:
+                    logger.debug("Could not fetch Sonarr tags: %s", tag_err)
+
                 series_list = await self.services.sonarr.get_series()
                 for s in series_list:
+                    series_tags = [sonarr_tag_map.get(tid, "") for tid in s.get("tags", [])]
+                    if self._matches_excluded_tags(series_tags):
+                        continue
                     title_clean = s.get("title", "").strip().lower()
                     if title_clean:
                         sonarr_title_map[title_clean] = s
@@ -599,14 +652,12 @@ class DedupScanner:
         cands: list[dict[str, Any]] = []
         for item in ep_files:
             f_path = item["file_path"]
+            if self._is_path_excluded(f_path):
+                continue
 
             # MediaInspector fallback
-            if os.path.exists(f_path) and (
-                not item.get("resolution")
-                or not item.get("hdr_format")
-                or item.get("hdr_format") == "SDR"
-                or not item.get("audio_codec")
-            ):
+            detected_audio_tracks: list[dict[str, Any]] = []
+            if os.path.exists(f_path):
                 try:
                     inspected = await self.inspector.inspect_file(f_path)
                     v_info = inspected.get("video", {})
@@ -616,12 +667,15 @@ class DedupScanner:
                         item["hdr_format"] = v_info.get("hdr_format")
                     if not item.get("video_codec") or item.get("video_codec") == "unknown":
                         item["video_codec"] = v_info.get("codec")
-                    if inspected.get("audio_tracks") and not item.get("audio_codec"):
-                        item["audio_codec"] = inspected["audio_tracks"][0].get("codec")
+                    detected_audio_tracks = inspected.get("audio_tracks", [])
+                    if detected_audio_tracks and not item.get("audio_codec"):
+                        item["audio_codec"] = detected_audio_tracks[0].get("codec")
                 except Exception as inspect_err:
                     logger.debug("Media inspection fallback on %s: %s", f_path, inspect_err)
 
             file_size = item.get("file_size") or (os.path.getsize(f_path) if os.path.exists(f_path) else 0)
+            edition = item.get("edition") or self.scorer.parse_edition(os.path.basename(f_path))
+            audio_langs, has_dual = self.scorer.parse_audio_languages(detected_audio_tracks)
 
             is_hl = HardlinkUtils.is_hardlinked(f_path) if os.path.exists(f_path) else False
             inode = HardlinkUtils.get_inode(f_path) if os.path.exists(f_path) else None
@@ -643,6 +697,9 @@ class DedupScanner:
                 video_codec=self.scorer.parse_video_codec(item.get("video_codec") or ""),
                 custom_format_score=item.get("custom_format_score", 0),
                 file_size_bytes=file_size,
+                edition=edition,
+                audio_languages=audio_langs,
+                has_dual_audio=has_dual,
             )
             score = self.scorer.calculate_composite_score(quality_info)
 
@@ -654,12 +711,14 @@ class DedupScanner:
                     "sonarr_id": item.get("sonarr_id"),
                     "season": item.get("season"),
                     "episode": item.get("episode"),
+                    "edition": edition or None,
                     "file_path": f_path,
                     "file_size_bytes": file_size,
                     "resolution": item.get("resolution") or quality_info.resolution.name,
                     "hdr_format": quality_info.hdr_format.name,
                     "source_type": quality_info.source_type.name,
                     "audio_codec": quality_info.audio_codec.name,
+                    "audio_languages": ",".join(audio_langs) if audio_langs else None,
                     "video_codec": quality_info.video_codec.name,
                     "composite_quality_score": score,
                     "plex_rating_key": item.get("plex_rating_key"),
@@ -693,6 +752,27 @@ class DedupScanner:
                 )
                 continue
 
+            # Edition awareness & check
+            w_ed = (winner["record"].get("edition") or "").strip().lower()
+            l_ed = (loser["record"].get("edition") or "").strip().lower()
+            edition_mismatch = bool(w_ed and l_ed and w_ed != l_ed)
+
+            if edition_mismatch and self.settings.EXCLUDE_EDITION_MISMATCH:
+                logger.info(
+                    "Skipping duplicate pair due to edition mismatch (%s vs %s): '%s' vs '%s'",
+                    winner["record"].get("edition"),
+                    loser["record"].get("edition"),
+                    winner["record"].get("file_path"),
+                    loser["record"].get("file_path"),
+                )
+                continue
+
+            # Auto-approval check
+            auto_approved = False
+            score_delta = winner["score"] - loser["score"]
+            if self.settings.AUTO_APPROVE_ENABLED and score_delta >= self.settings.AUTO_APPROVE_THRESHOLD:
+                auto_approved = True
+
             pairs.append({
                 "media_type": winner["record"]["media_type"],
                 "title": winner["record"]["title"],
@@ -701,5 +781,7 @@ class DedupScanner:
                 "winner": winner["record"],
                 "loser": loser["record"],
                 "space_saved": loser["record"]["file_size_bytes"],
+                "auto_approved": auto_approved,
+                "edition_mismatch": edition_mismatch,
             })
         return pairs

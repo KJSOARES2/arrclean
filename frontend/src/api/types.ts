@@ -14,7 +14,8 @@ export type ActionTaken =
   | 'NONE'
   | 'DELETED'
   | 'HARDLINK_REMOVED'
-  | 'SEED_LOCK_QUEUED';
+  | 'SEED_LOCK_QUEUED'
+  | 'MOVED_TO_RECYCLE_BIN';
 
 export type SeedLockStatus =
   | 'SEEDING'
@@ -39,6 +40,7 @@ export interface DuplicateRecord {
   hdr_format?: string | null;
   source_type?: string | null;
   audio_codec?: string | null;
+  audio_languages?: string | null;
   video_codec?: string | null;
   video_bitrate?: number | null;
   custom_format_score?: number | null;
@@ -58,6 +60,8 @@ export interface DuplicatePair {
   status: DuplicatePairStatus;
   action_taken: ActionTaken;
   space_saved_bytes: number;
+  auto_approved?: boolean;
+  edition_mismatch?: boolean;
   winner?: DuplicateRecord | null;
   loser?: DuplicateRecord | null;
   created_at: string;
@@ -93,6 +97,13 @@ export interface DashboardStats {
   duplicates_resolved_count: number;
   pending_review_count: number;
   seed_locked_count: number;
+  host_storage?: {
+    path: string;
+    total_bytes: number;
+    used_bytes: number;
+    free_bytes: number;
+    percent_used: number;
+  } | null;
   active_scan?: {
     id: number;
     type: string;
@@ -186,12 +197,46 @@ export interface AppSettings {
   MIN_SEED_RATIO: number;
   MIN_SEED_DAYS: number;
   EDITION_CONSOLIDATE: boolean;
+  EXCLUDE_EDITION_MISMATCH?: boolean;
+  EXCLUDED_TAGS?: string;
+  EXCLUDED_PATHS?: string;
+
+  RECYCLE_BIN_ENABLED?: boolean;
+  RECYCLE_BIN_PATH?: string;
+  RECYCLE_BIN_RETENTION_DAYS?: number;
+
+  AUTO_APPROVE_ENABLED?: boolean;
+  AUTO_APPROVE_THRESHOLD?: number;
+
+  PREFER_ARR_CF_SCORE?: boolean;
+  WEIGHT_DUAL_AUDIO?: number;
+  PREFERRED_AUDIO_LANGS?: string;
+  STORAGE_PATH_MONITORED?: string;
 
   WEIGHT_RESOLUTION: number;
   WEIGHT_HDR: number;
   WEIGHT_SOURCE: number;
   WEIGHT_AUDIO: number;
   WEIGHT_CODEC: number;
+}
+
+export interface RecycleBinItem {
+  id: string;
+  file_name: string;
+  original_path: string;
+  recycled_path: string;
+  file_size_bytes: number;
+  recycled_at: string;
+  exists_on_disk?: boolean;
+}
+
+export interface RecycleBinData {
+  enabled: boolean;
+  path: string;
+  retention_days: number;
+  count: number;
+  total_bytes: number;
+  items: RecycleBinItem[];
 }
 
 export interface ConnectionTestResult {

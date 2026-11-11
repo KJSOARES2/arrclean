@@ -211,3 +211,30 @@ class NotificationService:
             f"⚠️ {error_message}",
             color=0xE74C3C,
         )
+
+    async def notify_digest(
+        self,
+        total_reclaimed_bytes: int,
+        pending_review_count: int,
+        seed_locked_count: int,
+        host_storage: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Send an automated or on-demand summary digest report."""
+        reclaimed_gb = total_reclaimed_bytes / (1024**3)
+        msg = f"📊 **ArrClean Digest Report**\nLifetime reclaimed: **{reclaimed_gb:.1f} GB**"
+        fields = [
+            {"name": "Total Reclaimed", "value": f"{reclaimed_gb:.1f} GB"},
+            {"name": "Pending Review", "value": str(pending_review_count)},
+            {"name": "Seed-Locked Torrents", "value": str(seed_locked_count)},
+        ]
+        if host_storage:
+            free_gb = host_storage.get("free_bytes", 0) / (1024**3)
+            pct = host_storage.get("percent_used", 0)
+            fields.append({"name": "Storage Free", "value": f"{free_gb:.1f} GB ({100 - pct:.0f}% free)"})
+
+        return await self.send(
+            "Library Digest Report",
+            msg,
+            color=0x3498DB,
+            fields=fields,
+        )

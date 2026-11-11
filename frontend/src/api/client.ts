@@ -9,6 +9,7 @@ import type {
   HistoryPoint,
   PaginatedResponse,
   RecentActivity,
+  RecycleBinData,
   SeedLockEntry,
 } from './types';
 
@@ -91,9 +92,43 @@ export const api = {
       '/duplicates/approve-all',
       { method: 'POST' }
     ),
+  batchApproveDuplicates: (pairIds: number[]) =>
+    request<{ status: string; count: number; message?: string }>(
+      '/duplicates/batch-approve',
+      {
+        method: 'POST',
+        body: JSON.stringify({ pair_ids: pairIds }),
+      }
+    ),
+  batchIgnoreDuplicates: (pairIds: number[]) =>
+    request<{ status: string; count: number; message?: string }>(
+      '/duplicates/batch-ignore',
+      {
+        method: 'POST',
+        body: JSON.stringify({ pair_ids: pairIds }),
+      }
+    ),
   executeApproved: () =>
     request<{ status: string; message?: string; cleanup_summary?: any }>(
       '/duplicates/execute-approved',
+      { method: 'POST' }
+    ),
+  exportDuplicatesCsvUrl: () => `${API_BASE}/duplicates/export-csv`,
+  sendDigestReport: () =>
+    request<{ status: string; result?: any }>('/dashboard/send-digest', {
+      method: 'POST',
+    }),
+
+  // Recycle Bin
+  getRecycleBin: () => request<RecycleBinData>('/recycle-bin'),
+  restoreRecycleBinItem: (id: string) =>
+    request<{ success: boolean; id: string; restored_path: string }>(
+      `/recycle-bin/${id}/restore`,
+      { method: 'POST' }
+    ),
+  emptyRecycleBin: () =>
+    request<{ status: string; deleted_count: number; reclaimed_bytes: number }>(
+      '/recycle-bin/empty',
       { method: 'POST' }
     ),
 

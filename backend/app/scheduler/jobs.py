@@ -55,6 +55,21 @@ async def scheduled_queue_interceptor() -> None:
         logger.exception("Scheduled queue check failed: %s", e)
 
 
+async def scheduled_recycle_bin_prune() -> None:
+    """Periodic task to prune expired recycle bin files."""
+    settings = get_settings()
+    if settings.RECYCLE_BIN_ENABLED and settings.RECYCLE_BIN_RETENTION_DAYS > 0:
+        try:
+            from app.engine.recycle_bin import RecycleBinManager
+            res = RecycleBinManager.prune_recycle_bin(
+                settings.RECYCLE_BIN_PATH, settings.RECYCLE_BIN_RETENTION_DAYS
+            )
+            if res.get("pruned_count", 0) > 0:
+                logger.info("Recycle bin auto-pruned %d expired files", res["pruned_count"])
+        except Exception as e:
+            logger.exception("Recycle bin prune job failed: %s", e)
+
+
 def start_scheduler() -> None:
     """Configure and start the APScheduler instance."""
     settings = get_settings()
@@ -97,6 +112,15 @@ def start_scheduler() -> None:
     logger.info(
         "Scheduled queue interceptor check every %d minutes",
         settings.QUEUE_CHECK_INTERVAL_MINUTES,
+    )
+
+    # 4. Recycle bin auto-prune (Interval every 6 hours)
+    scheduler.add_job(
+        scheduled_recycle_bin_prune,
+        trigger=IntervalTrigger(hours=6),
+        id="recycle_bin_prune",
+        name="Recycle Bin Auto-Prune",
+        replace_existing=True,
     )
 
     scheduler.start()

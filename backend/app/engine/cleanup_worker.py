@@ -215,11 +215,18 @@ class CleanupWorker:
                     except Exception as qb_del_err:
                         logger.debug("qBittorrent delete failed or torrent already removed: %s", qb_del_err)
 
-                # Ensure library-side file is also deleted if it still exists on disk
+                # Ensure library-side file is also deleted or recycled if it still exists on disk
                 if os.path.exists(loser_path) and HardlinkUtils.is_safe_file_path(loser_path):
                     try:
-                        os.remove(loser_path)
-                        logger.info("Deleted library file after torrent purge: %s", loser_path)
+                        if self.settings.RECYCLE_BIN_ENABLED:
+                            from app.engine.recycle_bin import RecycleBinManager
+                            RecycleBinManager.move_to_recycle_bin(loser_path, self.settings.RECYCLE_BIN_PATH)
+                            pair.action_taken = ActionTaken.MOVED_TO_RECYCLE_BIN
+                            logger.info("Moved library file to recycle bin after torrent purge: %s", loser_path)
+                        else:
+                            os.remove(loser_path)
+                            pair.action_taken = ActionTaken.DELETED
+                            logger.info("Deleted library file after torrent purge: %s", loser_path)
                     except Exception as rm_err:
                         logger.debug("Library file already unlinked or could not be removed: %s", rm_err)
 
@@ -244,13 +251,23 @@ class CleanupWorker:
                         logger.warning("Sonarr episode file un-track failed: %s", e)
 
                 pair.status = DuplicatePairStatus.COMPLETED
-                pair.action_taken = ActionTaken.DELETED
+                if pair.action_taken == ActionTaken.NONE:
+                    pair.action_taken = (
+                        ActionTaken.MOVED_TO_RECYCLE_BIN
+                        if self.settings.RECYCLE_BIN_ENABLED
+                        else ActionTaken.DELETED
+                    )
                 pair.resolved_at = _utcnow()
                 await self._post_cleanup_reconcile(winner, loser)
 
+                action_desc = (
+                    "Moved file to recycle bin and purged torrent (seeding requirements met)"
+                    if self.settings.RECYCLE_BIN_ENABLED
+                    else "Deleted torrent and file (seeding requirements met)"
+                )
                 return {
                     "success": True,
-                    "action": "Deleted torrent and file (seeding requirements met)",
+                    "action": action_desc,
                     "space_saved": loser.file_size_bytes,
                 }
 
@@ -357,24 +374,37 @@ class CleanupWorker:
         if dry_run:
             pair.status = DuplicatePairStatus.APPROVED
             pair.action_taken = ActionTaken.NONE
+            action_desc = (
+                f"Would move file to recycle bin: {loser_path}"
+                if self.settings.RECYCLE_BIN_ENABLED
+                else f"Would delete file on disk: {loser_path}"
+            )
             return {
                 "success": True,
                 "dry_run": True,
-                "action": f"Would delete file on disk: {loser_path}",
+                "action": action_desc,
                 "space_saved": loser.file_size_bytes,
             }
 
-        # Real deletion
+        # Real deletion or soft-deletion
         file_deleted = False
         if os.path.exists(loser_path):
             try:
-                os.remove(loser_path)
-                file_deleted = True
-                logger.info("Deleted file from disk: %s", loser_path)
+                if self.settings.RECYCLE_BIN_ENABLED:
+                    from app.engine.recycle_bin import RecycleBinManager
+                    RecycleBinManager.move_to_recycle_bin(loser_path, self.settings.RECYCLE_BIN_PATH)
+                    file_deleted = True
+                    pair.action_taken = ActionTaken.MOVED_TO_RECYCLE_BIN
+                    logger.info("Moved file to recycle bin: %s", loser_path)
+                else:
+                    os.remove(loser_path)
+                    file_deleted = True
+                    pair.action_taken = ActionTaken.DELETED
+                    logger.info("Deleted file from disk: %s", loser_path)
             except Exception as e:
-                logger.error("Failed to delete file %s: %s", loser_path, e)
+                logger.error("Failed to delete/recycle file %s: %s", loser_path, e)
                 pair.status = DuplicatePairStatus.ERROR
-                return {"success": False, "error": f"Failed to delete {loser_path}: {e}"}
+                return {"success": False, "error": f"Failed to delete/recycle {loser_path}: {e}"}
 
         # Remove from Radarr/Sonarr tracking
         if loser.media_type == "movie" and loser.radarr_id and self.services.radarr.is_configured:
@@ -413,14 +443,24 @@ class CleanupWorker:
             }
 
         pair.status = DuplicatePairStatus.COMPLETED
-        pair.action_taken = ActionTaken.DELETED
+        if pair.action_taken == ActionTaken.NONE:
+            pair.action_taken = (
+                ActionTaken.MOVED_TO_RECYCLE_BIN
+                if self.settings.RECYCLE_BIN_ENABLED
+                else ActionTaken.DELETED
+            )
         pair.resolved_at = _utcnow()
 
         await self._post_cleanup_reconcile(winner, loser)
 
+        action_desc = (
+            f"Moved duplicate file to recycle bin ({loser.file_size_bytes} bytes)"
+            if pair.action_taken == ActionTaken.MOVED_TO_RECYCLE_BIN
+            else f"Deleted duplicate file ({loser.file_size_bytes} bytes)"
+        )
         return {
             "success": True,
-            "action": f"Deleted duplicate file ({loser.file_size_bytes} bytes)",
+            "action": action_desc,
             "space_saved": loser.file_size_bytes,
         }
 

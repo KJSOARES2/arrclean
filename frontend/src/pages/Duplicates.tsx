@@ -32,6 +32,7 @@ export const Duplicates: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('PENDING_REVIEW');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -57,6 +58,47 @@ export const Duplicates: React.FC = () => {
       }),
     10000
   );
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAll = () => {
+    if (!data?.items) return;
+    const visibleIds = data.items.map((i) => i.id);
+    const allSelected = visibleIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleBatchApprove = async () => {
+    if (selectedIds.length === 0) return;
+    try {
+      const res = await api.batchApproveDuplicates(selectedIds);
+      setSelectedIds([]);
+      alert(res.message || `Approved ${selectedIds.length} duplicates.`);
+      refresh();
+    } catch (e) {
+      alert(`Error during batch approval: ${e}`);
+    }
+  };
+
+  const handleBatchIgnore = async () => {
+    if (selectedIds.length === 0) return;
+    try {
+      const res = await api.batchIgnoreDuplicates(selectedIds);
+      setSelectedIds([]);
+      alert(res.message || `Ignored ${selectedIds.length} duplicates.`);
+      refresh();
+    } catch (e) {
+      alert(`Error during batch ignore: ${e}`);
+    }
+  };
 
   const handleApprove = async (id: number) => {
     try {
@@ -198,6 +240,27 @@ export const Duplicates: React.FC = () => {
               <option value="movie">Movies</option>
               <option value="episode">Episodes</option>
             </select>
+
+            {/* Select All Visible toggle */}
+            {data && data.items.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleSelectAll}
+                className="text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 transition-colors flex items-center space-x-1.5"
+                title="Select or deselect all items currently displayed on this page"
+              >
+                <input
+                  type="checkbox"
+                  readOnly
+                  checked={
+                    data.items.length > 0 &&
+                    data.items.every((i) => selectedIds.includes(i.id))
+                  }
+                  className="rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-0 cursor-pointer pointer-events-none w-3.5 h-3.5"
+                />
+                <span>Select Page</span>
+              </button>
+            )}
           </div>
 
           {/* Bulk Action */}
@@ -220,6 +283,40 @@ export const Duplicates: React.FC = () => {
           </div>
         </div>
 
+        {/* Floating / Sticky Batch Actions Bar */}
+        {selectedIds.length > 0 && (
+          <div className="glass-card p-3.5 sm:p-4 bg-emerald-950/20 border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 animate-fade-in shadow-xl">
+            <div className="flex items-center space-x-3 text-xs text-emerald-300 font-medium">
+              <span className="font-mono bg-emerald-500/20 px-2 py-0.5 rounded-md border border-emerald-500/30 text-white font-bold">
+                {selectedIds.length}
+              </span>
+              <span>duplicate(s) selected</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleBatchApprove}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md shadow-emerald-950/40 transition-colors flex items-center space-x-1.5"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Approve Selected ({selectedIds.length})</span>
+              </button>
+              <button
+                onClick={handleBatchIgnore}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition-colors flex items-center space-x-1.5"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Ignore Selected</span>
+              </button>
+              <button
+                onClick={() => setSelectedIds([])}
+                className="text-xs text-slate-400 hover:text-white px-2 py-1 underline transition-colors"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Content Area */}
         {loading && !data ? (
           <LoadingSpinner message="Scanning duplicate database..." />
@@ -240,6 +337,13 @@ export const Duplicates: React.FC = () => {
                 {/* Pair Header */}
                 <div className="p-3.5 sm:p-4 bg-slate-900/60 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
                   <div className="flex items-center space-x-3 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(pair.id)}
+                      onChange={() => toggleSelect(pair.id)}
+                      className="w-4 h-4 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-emerald-500/20 cursor-pointer shrink-0"
+                      aria-label={`Select duplicate pair ${pair.title}`}
+                    />
                     <div className="p-2 rounded-xl bg-slate-800 text-slate-400 shrink-0">
                       {pair.media_type === 'movie' ? (
                         <Film className="w-4 h-4" />
@@ -248,9 +352,21 @@ export const Duplicates: React.FC = () => {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-white tracking-tight break-words line-clamp-2 sm:line-clamp-1">
-                        {pair.title}
-                      </h3>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm font-bold text-white tracking-tight break-words line-clamp-2 sm:line-clamp-1">
+                          {pair.title}
+                        </h3>
+                        {pair.auto_approved && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            ⚡ Auto-Approved
+                          </span>
+                        )}
+                        {pair.edition_mismatch && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            ⚠️ Edition Mismatch
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center space-x-2 text-[11px] text-slate-400 font-mono mt-0.5">
                         <span className="uppercase">{pair.media_type}</span>
                         {pair.tmdb_id && <span>• TMDB: {pair.tmdb_id}</span>}
@@ -320,6 +436,11 @@ export const Duplicates: React.FC = () => {
                               {pair.winner.edition}
                             </span>
                           )}
+                          {pair.winner?.audio_languages && (
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-teal-950/60 text-teal-300 border border-teal-800/40">
+                              Audio: {pair.winner.audio_languages}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -368,6 +489,11 @@ export const Duplicates: React.FC = () => {
                           {pair.loser?.custom_format_score != null && (
                             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
                               CF: {pair.loser.custom_format_score}
+                            </span>
+                          )}
+                          {pair.loser?.audio_languages && (
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-teal-950/60 text-teal-300 border border-teal-800/40">
+                              Audio: {pair.loser.audio_languages}
                             </span>
                           )}
                           {pair.loser?.is_hardlinked && (

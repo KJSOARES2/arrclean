@@ -287,4 +287,59 @@ async def test_overseerr_and_prowlarr_connection_tests(client: AsyncClient) -> N
     assert resp_prowlarr.json()["service"] == "prowlarr"
 
 
+@pytest.mark.asyncio
+async def test_dashboard_stats_has_host_storage(client: AsyncClient) -> None:
+    resp = await client.get("/api/v1/dashboard/stats")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "host_storage" in data
+    assert data["host_storage"] is not None
+    assert "total_bytes" in data["host_storage"]
+    assert "free_bytes" in data["host_storage"]
+    assert "percent_used" in data["host_storage"]
+
+
+@pytest.mark.asyncio
+async def test_batch_actions_and_export_csv(client: AsyncClient) -> None:
+    # 1. Test CSV export returns CSV content even if empty
+    csv_resp = await client.get("/api/v1/duplicates/export-csv")
+    assert csv_resp.status_code == 200
+    assert "text/csv" in csv_resp.headers.get("content-type", "")
+    assert "Pair ID,Title,Media Type" in csv_resp.text
+
+    # 2. Test batch approve with empty list
+    batch_app_resp = await client.post("/api/v1/duplicates/batch-approve", json={"pair_ids": []})
+    assert batch_app_resp.status_code == 200
+    assert batch_app_resp.json()["count"] == 0
+
+    # 3. Test batch ignore with empty list
+    batch_ign_resp = await client.post("/api/v1/duplicates/batch-ignore", json={"pair_ids": []})
+    assert batch_ign_resp.status_code == 200
+    assert batch_ign_resp.json()["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_recycle_bin_api(client: AsyncClient) -> None:
+    resp = await client.get("/api/v1/recycle-bin")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "enabled" in data
+    assert "count" in data
+    assert "items" in data
+
+    empty_resp = await client.post("/api/v1/recycle-bin/empty")
+    assert empty_resp.status_code == 200
+    assert empty_resp.json()["status"] == "emptied"
+
+
+@pytest.mark.asyncio
+async def test_send_digest_endpoint(client: AsyncClient) -> None:
+    resp = await client.post("/api/v1/dashboard/send-digest")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "status" in data
+
+
+
+
 

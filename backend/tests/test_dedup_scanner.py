@@ -257,3 +257,95 @@ def test_plex_parse_media_item_filters_deleted_and_extracts_guids() -> None:
     assert item.tmdb_id == 998877
     assert item.imdb_id == "tt776655"
     assert item.tvdb_id == 112233
+
+
+def test_edition_mismatch_excluded_and_flagged() -> None:
+    services = MagicMock()
+    services.qbittorrent.is_configured = False
+
+    # 1. When EXCLUDE_EDITION_MISMATCH is True, pair with different editions is skipped
+    scanner_exclude = DedupScanner(
+        service_manager=services,
+        settings=Settings(EXCLUDE_EDITION_MISMATCH=True, AUTO_APPROVE_ENABLED=False),
+    )
+    candidates = [
+        {
+            "record": {
+                "media_type": "movie",
+                "title": "Blade Runner (1982)",
+                "edition": "Theatrical",
+                "file_path": "/movies/Blade.Runner.Theatrical.mkv",
+                "file_size_bytes": 10_000_000_000,
+            },
+            "score": 400.0,
+        },
+        {
+            "record": {
+                "media_type": "movie",
+                "title": "Blade Runner (1982)",
+                "edition": "Final Cut",
+                "file_path": "/movies/Blade.Runner.Final.Cut.mkv",
+                "file_size_bytes": 20_000_000_000,
+            },
+            "score": 600.0,
+        },
+    ]
+
+    pairs_excluded = scanner_exclude._create_pairs_from_candidates(candidates)
+    assert len(pairs_excluded) == 0
+
+    # 2. When EXCLUDE_EDITION_MISMATCH is False, pair is created and marked with edition_mismatch=True
+    scanner_allow = DedupScanner(
+        service_manager=services,
+        settings=Settings(EXCLUDE_EDITION_MISMATCH=False, AUTO_APPROVE_ENABLED=False),
+    )
+    pairs_allowed = scanner_allow._create_pairs_from_candidates(candidates)
+    assert len(pairs_allowed) == 1
+    assert pairs_allowed[0]["edition_mismatch"] is True
+
+
+def test_auto_approve_confidence_threshold() -> None:
+    services = MagicMock()
+    services.qbittorrent.is_configured = False
+
+    scanner = DedupScanner(
+        service_manager=services,
+        settings=Settings(AUTO_APPROVE_ENABLED=True, AUTO_APPROVE_THRESHOLD=200),
+    )
+
+    # Winner score 800 vs Loser score 500 (diff = 300 >= 200 threshold)
+    cands_high_confidence = [
+        {"record": {"media_type": "movie", "title": "A", "file_path": "/a.mkv", "file_size_bytes": 100}, "score": 500.0},
+        {"record": {"media_type": "movie", "title": "A", "file_path": "/b.mkv", "file_size_bytes": 100}, "score": 800.0},
+    ]
+    pairs = scanner._create_pairs_from_candidates(cands_high_confidence)
+    assert len(pairs) == 1
+    assert pairs[0]["auto_approved"] is True
+
+    # Winner score 550 vs Loser score 500 (diff = 50 < 200 threshold)
+    cands_low_confidence = [
+        {"record": {"media_type": "movie", "title": "B", "file_path": "/a.mkv", "file_size_bytes": 100}, "score": 500.0},
+        {"record": {"media_type": "movie", "title": "B", "file_path": "/b.mkv", "file_size_bytes": 100}, "score": 550.0},
+    ]
+    pairs_low = scanner._create_pairs_from_candidates(cands_low_confidence)
+    assert len(pairs_low) == 1
+    assert pairs_low[0]["auto_approved"] is False
+
+
+def test_path_and_tag_exclusions() -> None:
+    services = MagicMock()
+    services.qbittorrent.is_configured = False
+
+    scanner = DedupScanner(
+        service_manager=services,
+        settings=Settings(EXCLUDED_PATHS="/archive,/specials", EXCLUDED_TAGS="keep-both,archive"),
+    )
+
+    assert scanner._is_path_excluded("/data/media/archive/movie.mkv") is True
+    assert scanner._is_path_excluded("/data/media/specials/movie.mkv") is True
+    assert scanner._is_path_excluded("/data/media/movies/movie.mkv") is False
+
+    assert scanner._matches_excluded_tags(["keep-both"]) is True
+    assert scanner._matches_excluded_tags(["normal", "archive"]) is True
+    assert scanner._matches_excluded_tags(["hd", "favorite"]) is False
+

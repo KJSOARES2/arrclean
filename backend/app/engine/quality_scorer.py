@@ -85,6 +85,9 @@ class QualityWeights:
     audio: float = 1.0
     codec: float = 1.0
     bitrate: float = 0.5  # lower weight – acts as a tiebreaker
+    dual_audio: float = 1.0
+    prefer_arr_cf_score: bool = True
+    preferred_languages: list[str] = field(default_factory=lambda: ["eng", "jpn"])
 
 
 @dataclass
@@ -100,6 +103,8 @@ class MediaQualityInfo:
     quality_profile_rank: int | None = None
     edition: str = ""
     file_size_bytes: int = 0
+    audio_languages: list[str] = field(default_factory=list)
+    has_dual_audio: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -145,9 +150,9 @@ class QualityScorer:
     def calculate_composite_score(self, info: MediaQualityInfo) -> float:
         """Calculate a composite quality score from all attributes.
 
-        If ``custom_format_score`` is available from Radarr/Sonarr it gets
-        **primary** weight (roughly 50 % of the total).  Stream-level
-        attributes fill the remainder.
+        If ``custom_format_score`` is available from Radarr/Sonarr and
+        ``prefer_arr_cf_score`` is True, it gets **primary** weight.
+        Stream-level attributes fill the remainder.
 
         The score is **not** normalised – typical range is 0–1000+.
         """
@@ -155,7 +160,8 @@ class QualityScorer:
 
         # 1. Custom format score (from *arr apps) – dominant signal
         if info.custom_format_score is not None:
-            score += info.custom_format_score * 5.0
+            multiplier = 5.0 if self.weights.prefer_arr_cf_score else 2.0
+            score += info.custom_format_score * multiplier
 
         # 2. Resolution component (max: 3 * 100 * weight = 300)
         score += info.resolution.value * 100.0 * self.weights.resolution
@@ -177,7 +183,30 @@ class QualityScorer:
             bitrate_component = min(info.video_bitrate_kbps / 100.0, 50.0)
             score += bitrate_component * self.weights.bitrate
 
+        # 8. Dual audio bonus (e.g. Japanese + English audio tracks for anime collectors)
+        if info.has_dual_audio and self.weights.dual_audio > 0:
+            score += 35.0 * self.weights.dual_audio
+
+        # 9. Preferred language bonus
+        if self.weights.preferred_languages and self.weights.dual_audio > 0:
+            pref_set = {lang.strip().lower() for lang in self.weights.preferred_languages if lang.strip()}
+            if any(al.lower() in pref_set for al in info.audio_languages):
+                score += 25.0 * self.weights.dual_audio
+
         return round(score, 2)
+
+    @staticmethod
+    def parse_audio_languages(tracks: list[dict[str, Any]]) -> tuple[list[str], bool]:
+        """Extract unique normalized language codes and detect dual/multi audio."""
+        languages: list[str] = []
+        for t in tracks:
+            lang = t.get("language") or ""
+            lang = lang.strip().lower()
+            if lang and lang not in ("und", "unknown", ""):
+                if lang not in languages:
+                    languages.append(lang)
+        has_dual = len(languages) >= 2
+        return languages, has_dual
 
     # -- Comparison helpers --------------------------------------------------
 

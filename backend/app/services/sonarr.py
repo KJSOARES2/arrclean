@@ -174,3 +174,10 @@ class SonarrClient:
         )
         resp.raise_for_status()
         return resp.json()
+
+    async def get_tags(self) -> list[dict[str, Any]]:
+        """Return list of tags defined in Sonarr."""
+        client = await self._get_client()
+        resp = await client.get("/api/v3/tag")
+        resp.raise_for_status()
+        return resp.json()

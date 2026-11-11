@@ -12,7 +12,13 @@ import {
   Sliders,
   Clock,
   Sparkles,
+  FolderArchive,
+  Languages,
+  SlidersHorizontal,
+  HardDrive,
+  ShieldCheck,
 } from 'lucide-react';
+import { formatBytes } from '../utils/formatters';
 import { Header } from '../components/Header';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -32,6 +38,23 @@ export const Settings: React.FC = () => {
   const [notificationTestStates, setNotificationTestStates] = useState<Record<string, any>>({});
 
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmEmptyBin, setConfirmEmptyBin] = useState(false);
+  const [emptyingBin, setEmptyingBin] = useState(false);
+  const { data: recycleBin, refresh: refreshRecycleBin } = usePolling(api.getRecycleBin, 15000);
+
+  const handleEmptyRecycleBin = async () => {
+    try {
+      setEmptyingBin(true);
+      const res = await api.emptyRecycleBin();
+      alert(`Emptied Recycle Bin: purged ${res.deleted_count} files (${formatBytes(res.reclaimed_bytes)}).`);
+      refreshRecycleBin();
+    } catch (e) {
+      alert(`Failed to empty recycle bin: ${e}`);
+    } finally {
+      setEmptyingBin(false);
+      setConfirmEmptyBin(false);
+    }
+  };
 
   useEffect(() => {
     if (initialSettings) {
@@ -259,6 +282,308 @@ export const Settings: React.FC = () => {
                 }
                 className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
               />
+            </div>
+          </div>
+        </div>
+
+        {/* Recycle Bin & Soft Deletion */}
+        <div className="glass-card p-4 sm:p-6 space-y-4 sm:space-y-6">
+          <div className="flex items-center space-x-3 border-b border-slate-800 pb-4">
+            <div className="p-2 rounded-xl bg-teal-500/10 text-teal-400 border border-teal-500/20">
+              <FolderArchive className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white tracking-tight">
+                Recycle Bin & Soft Deletion
+              </h2>
+              <p className="text-xs text-slate-400">
+                Safely quarantine deleted files before unlinking permanently
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Recycle Bin Toggle */}
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between">
+              <div>
+                <span className="text-sm font-semibold text-white block">
+                  Enable Recycle Bin
+                </span>
+                <span className="text-xs text-slate-400 block mt-0.5">
+                  Move duplicate files to quarantine instead of deleting permanently
+                </span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.RECYCLE_BIN_ENABLED ?? false}
+                  onChange={(e) => handleChange('RECYCLE_BIN_ENABLED', e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-teal-600"></div>
+              </label>
+            </div>
+
+            {/* Retention Days */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Quarantine Retention (Days)
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={form.RECYCLE_BIN_RETENTION_DAYS ?? 14}
+                onChange={(e) =>
+                  handleChange('RECYCLE_BIN_RETENTION_DAYS', parseInt(e.target.value) || 14)
+                }
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-teal-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Automatically prune quarantined files older than this window (Default: 14 days)
+              </span>
+            </div>
+
+            {/* Recycle Bin Path */}
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="text-xs font-semibold text-slate-300">
+                Recycle Bin Storage Directory
+              </label>
+              <input
+                type="text"
+                value={form.RECYCLE_BIN_PATH || './data/recycle_bin'}
+                onChange={(e) => handleChange('RECYCLE_BIN_PATH', e.target.value)}
+                placeholder="./data/recycle_bin"
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-teal-500"
+              />
+            </div>
+          </div>
+
+          {/* Recycle Bin Status & Quick Actions */}
+          {recycleBin && (
+            <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs space-y-0.5">
+                <span className="font-semibold text-white">Current Quarantine Pool:</span>
+                <span className="text-slate-400 block">
+                  {recycleBin.count} files stored ({formatBytes(recycleBin.total_bytes)}) in {recycleBin.path}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmEmptyBin(true)}
+                disabled={recycleBin.count === 0 || emptyingBin}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors self-start sm:self-auto"
+              >
+                Empty Recycle Bin
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Edition & Cut Awareness and Exclusion Rules */}
+        <div className="glass-card p-4 sm:p-6 space-y-4 sm:space-y-6">
+          <div className="flex items-center space-x-3 border-b border-slate-800 pb-4">
+            <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white tracking-tight">
+                Edition Awareness & Exclusions
+              </h2>
+              <p className="text-xs text-slate-400">
+                Prevent cross-cut deletions and filter out protected tags or library directories
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Exclude Edition Mismatch Toggle */}
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between">
+              <div>
+                <span className="text-sm font-semibold text-white block">
+                  Safeguard Edition Mismatches
+                </span>
+                <span className="text-xs text-slate-400 block mt-0.5">
+                  Never pair Director's Cut vs Theatrical as duplicates
+                </span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.EXCLUDE_EDITION_MISMATCH ?? true}
+                  onChange={(e) => handleChange('EXCLUDE_EDITION_MISMATCH', e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+              </label>
+            </div>
+
+            {/* Excluded Tags */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Excluded *arr Tags
+              </label>
+              <input
+                type="text"
+                value={form.EXCLUDED_TAGS || ''}
+                onChange={(e) => handleChange('EXCLUDED_TAGS', e.target.value)}
+                placeholder="keep-both, archive, manual"
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Comma-separated Radarr/Sonarr tag labels to skip from deduplication
+              </span>
+            </div>
+
+            {/* Excluded Paths */}
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="text-xs font-semibold text-slate-300">
+                Excluded Directory Paths
+              </label>
+              <input
+                type="text"
+                value={form.EXCLUDED_PATHS || ''}
+                onChange={(e) => handleChange('EXCLUDED_PATHS', e.target.value)}
+                placeholder="/data/media/archive, /data/media/specials"
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Comma-separated path substrings to permanently protect from scanning
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Auto-Approval & Quality Intelligence */}
+        <div className="glass-card p-4 sm:p-6 space-y-4 sm:space-y-6">
+          <div className="flex items-center space-x-3 border-b border-slate-800 pb-4">
+            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white tracking-tight">
+                Auto-Approval & Decision Intelligence
+              </h2>
+              <p className="text-xs text-slate-400">
+                Automatically approve obvious upgrades and prioritize custom formats
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Auto-Approve Toggle */}
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between">
+              <div>
+                <span className="text-sm font-semibold text-white block">
+                  Enable Auto-Approval
+                </span>
+                <span className="text-xs text-slate-400 block mt-0.5">
+                  Automatically approve high-confidence quality upgrades
+                </span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.AUTO_APPROVE_ENABLED ?? false}
+                  onChange={(e) => handleChange('AUTO_APPROVE_ENABLED', e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
+              </label>
+            </div>
+
+            {/* Confidence Threshold */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Confidence Threshold (Score Delta Δ)
+              </label>
+              <input
+                type="number"
+                min={50}
+                step={25}
+                value={form.AUTO_APPROVE_THRESHOLD ?? 200}
+                onChange={(e) =>
+                  handleChange('AUTO_APPROVE_THRESHOLD', parseInt(e.target.value) || 200)
+                }
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Minimum quality score advantage (Winner score - Loser score) for auto-approval (Default: 200)
+              </span>
+            </div>
+
+            {/* TRaSH CF Dominance Toggle */}
+            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between">
+              <div>
+                <span className="text-sm font-semibold text-white block">
+                  Prioritize *arr Custom Format Scores
+                </span>
+                <span className="text-xs text-slate-400 block mt-0.5">
+                  Give dominant weight to TRaSH Guides CF scores from Radarr/Sonarr
+                </span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.PREFER_ARR_CF_SCORE ?? true}
+                  onChange={(e) => handleChange('PREFER_ARR_CF_SCORE', e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
+              </label>
+            </div>
+
+            {/* Dual Audio Multiplier */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Dual / Multi-Audio Bonus Weight
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={form.WEIGHT_DUAL_AUDIO ?? 1.0}
+                onChange={(e) =>
+                  handleChange('WEIGHT_DUAL_AUDIO', parseFloat(e.target.value) || 1.0)
+                }
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Reward dual audio tracks (e.g. English + Japanese) for anime and foreign films
+              </span>
+            </div>
+
+            {/* Preferred Audio Languages */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Preferred Audio Languages
+              </label>
+              <input
+                type="text"
+                value={form.PREFERRED_AUDIO_LANGS || 'eng,jpn'}
+                onChange={(e) => handleChange('PREFERRED_AUDIO_LANGS', e.target.value)}
+                placeholder="eng, jpn"
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Comma-separated ISO codes (e.g. eng, jpn) to award bonus points to
+              </span>
+            </div>
+
+            {/* Monitored Host Storage Mount */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300">
+                Monitored Storage Mount Path
+              </label>
+              <input
+                type="text"
+                value={form.STORAGE_PATH_MONITORED || '/data'}
+                onChange={(e) => handleChange('STORAGE_PATH_MONITORED', e.target.value)}
+                placeholder="/data"
+                className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Filesystem mount point monitored on the Dashboard (e.g. /data or /)
+              </span>
             </div>
           </div>
         </div>
@@ -867,6 +1192,15 @@ export const Settings: React.FC = () => {
         isDestructive={true}
         onConfirm={handleResetData}
         onCancel={() => setConfirmReset(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmEmptyBin}
+        title="Empty Quarantine Recycle Bin?"
+        message="This will permanently delete all quarantined media files currently stored in the recycle bin folder on disk. This action cannot be undone."
+        isDestructive={true}
+        onConfirm={handleEmptyRecycleBin}
+        onCancel={() => setConfirmEmptyBin(false)}
       />
     </div>
   );

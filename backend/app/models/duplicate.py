@@ -71,6 +71,9 @@ class DuplicateRecord(Base):
     audio_codec: Mapped[str | None] = mapped_column(
         String(64), nullable=True, comment="e.g. 'TrueHD Atmos', 'DTS-HD MA', 'AAC'"
     )
+    audio_languages: Mapped[str | None] = mapped_column(
+        String(256), nullable=True, comment="Comma-separated detected audio languages, e.g. 'ja,en'"
+    )
     video_codec: Mapped[str | None] = mapped_column(
         String(32), nullable=True, comment="e.g. 'x265', 'x264', 'AV1'"
     )
@@ -154,6 +157,7 @@ class ActionTaken(str, enum.Enum):
     DELETED = "DELETED"
     HARDLINK_REMOVED = "HARDLINK_REMOVED"
     SEED_LOCK_QUEUED = "SEED_LOCK_QUEUED"
+    MOVED_TO_RECYCLE_BIN = "MOVED_TO_RECYCLE_BIN"
 
 
 class DuplicatePair(Base):
@@ -192,6 +196,8 @@ class DuplicatePair(Base):
         default=ActionTaken.NONE,
     )
     space_saved_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    auto_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    edition_mismatch: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # ── Timestamps ──────────────────────────────────────────────────────
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

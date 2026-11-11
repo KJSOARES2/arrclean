@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import os
+import shutil
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
 from app.models.duplicate import DuplicatePair, DuplicatePairStatus, DuplicateRecord
 from app.models.job_history import JobStatus, ScanJob
 from app.models.seed_lock import SeedLockEntry, SeedLockStatus
+from app.services import get_service_manager
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -89,6 +93,24 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)) -> dict[str, A
     )
     last_job = (await db.execute(last_job_stmt)).scalar_one_or_none()
 
+    # 6. Monitored host / pool storage metrics
+    settings = get_settings()
+    monitored_path = settings.STORAGE_PATH_MONITORED or "/data"
+    if not os.path.exists(monitored_path):
+        monitored_path = "/"
+    host_storage: dict[str, Any] | None = None
+    try:
+        usage = shutil.disk_usage(monitored_path)
+        host_storage = {
+            "path": monitored_path,
+            "total_bytes": usage.total,
+            "used_bytes": usage.used,
+            "free_bytes": usage.free,
+            "percent_used": round((usage.used / usage.total) * 100, 1) if usage.total > 0 else 0.0,
+        }
+    except Exception:
+        host_storage = None
+
     return {
         "total_space_reclaimed_bytes": total_reclaimed,
         "pending_space_to_reclaim_bytes": pending_reclaim,
@@ -98,6 +120,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)) -> dict[str, A
         "duplicates_resolved_count": resolved_count,
         "pending_review_count": pending_review_count,
         "seed_locked_count": seed_locked_count,
+        "host_storage": host_storage,
         "active_scan": {
             "id": active_job.id,
             "type": active_job.job_type.value,
@@ -107,6 +130,23 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)) -> dict[str, A
         else None,
         "last_scan_completed_at": last_job.completed_at.isoformat() if last_job and last_job.completed_at else None,
     }
+
+
+@router.post("/send-digest")
+async def trigger_digest_notification(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Trigger an on-demand digest notification via configured notification channels."""
+    stats = await get_dashboard_stats(db=db)
+    notifications = get_service_manager().notifications
+    if not notifications.has_any_configured:
+        return {"status": "skipped", "message": "No notification services configured."}
+
+    result = await notifications.notify_digest(
+        total_reclaimed_bytes=stats["total_space_reclaimed_bytes"],
+        pending_review_count=stats["pending_review_count"],
+        seed_locked_count=stats["seed_locked_count"],
+        host_storage=stats.get("host_storage"),
+    )
+    return {"status": "sent", "result": result}
 
 
 @router.get("/history")

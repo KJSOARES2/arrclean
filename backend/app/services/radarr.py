@@ -186,6 +186,13 @@ class RadarrClient:
         resp = await client.put(f"/api/v3/movie/{movie_id}", json=movie)
         resp.raise_for_status()
 
+    async def get_tags(self) -> list[dict[str, Any]]:
+        """Return list of tags defined in Radarr."""
+        client = await self._get_client()
+        resp = await client.get("/api/v3/tag")
+        resp.raise_for_status()
+        return resp.json()
+
     def parse_movie(self, data: dict[str, Any]) -> RadarrMovie:
         """Parse a raw Radarr movie dict into a RadarrMovie."""
         movie_file = data.get("movieFile", {})

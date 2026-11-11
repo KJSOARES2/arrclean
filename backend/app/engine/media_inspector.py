@@ -145,6 +145,7 @@ class MediaInspector:
                     })
 
         # Augment / fallback with ffprobe
+        mediainfo_has_audio = bool(audio_tracks)
         if ffprobe_data:
             fmt = ffprobe_data.get("format", {})
             if duration == 0:
@@ -161,7 +162,7 @@ class MediaInspector:
                     if video_info["hdr_format"] == "SDR":
                         video_info["hdr_format"] = self._detect_hdr_from_ffprobe_stream(stream)
 
-                elif s_type == "audio" and not audio_tracks:
+                elif s_type == "audio" and not mediainfo_has_audio:
                     c_name = stream.get("codec_name", "")
                     tags = stream.get("tags", {})
                     title = tags.get("title", "")
