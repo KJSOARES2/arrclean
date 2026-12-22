@@ -92,6 +92,24 @@ async def prune_ghost_and_duplicate_pairs(session: AsyncSession) -> dict[str, in
             stats["pruned_mismatched"] += 1
             continue
 
+        # Prune pairs where winner and loser are the exact same physical file (hardlink or symlink)
+        same_inode = (
+            w_rec.inode_number is not None
+            and l_rec.inode_number is not None
+            and w_rec.inode_number == l_rec.inode_number
+        )
+        same_file = bool(
+            w_rec.file_path
+            and l_rec.file_path
+            and os.path.exists(w_rec.file_path)
+            and os.path.exists(l_rec.file_path)
+            and HardlinkUtils.are_same_file(w_rec.file_path, l_rec.file_path)
+        )
+        if same_inode or same_file:
+            await session.delete(pp)
+            stats["pruned_mismatched"] += 1
+            continue
+
         if l_rec.file_path in seen_completed_losers or l_rec.file_path in seen_pending_losers:
             await session.delete(pp)
             stats["pruned_ghost_pending"] += 1
@@ -749,6 +767,27 @@ class DedupScanner:
                     "Rejected incompatible duplicate pair: '%s' vs '%s'",
                     winner["record"].get("file_path"),
                     loser["record"].get("file_path"),
+                )
+                continue
+
+            # Hardlink / symlink safeguard: never pair two paths referencing the same underlying file
+            w_path = winner["record"].get("file_path") or ""
+            l_path = loser["record"].get("file_path") or ""
+            w_inode = winner["record"].get("inode_number")
+            l_inode = loser["record"].get("inode_number")
+            same_inode = w_inode is not None and l_inode is not None and w_inode == l_inode
+            same_file = bool(
+                w_path
+                and l_path
+                and os.path.exists(w_path)
+                and os.path.exists(l_path)
+                and HardlinkUtils.are_same_file(w_path, l_path)
+            )
+            if same_inode or same_file:
+                logger.info(
+                    "Skipping duplicate pair referencing same physical file (hardlink/symlink, 0 bytes savable): '%s' vs '%s'",
+                    w_path,
+                    l_path,
                 )
                 continue
 

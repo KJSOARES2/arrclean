@@ -78,6 +78,37 @@ class CleanupWorker:
                 await session.commit()
                 return {"success": False, "error": err}
 
+            # Safety verification: refuse to delete if winner and loser share the same physical file
+            # (hardlink or symlink). Deleting a symlink target would break the library copy, and
+            # removing a hardlink while the winner still exists frees 0 bytes.
+            same_inode = (
+                winner.inode_number is not None
+                and loser.inode_number is not None
+                and winner.inode_number == loser.inode_number
+            )
+            same_file = bool(
+                winner.file_path
+                and loser.file_path
+                and os.path.exists(winner.file_path)
+                and os.path.exists(loser.file_path)
+                and HardlinkUtils.are_same_file(winner.file_path, loser.file_path)
+            )
+            if same_inode or same_file:
+                link_kind = (
+                    "symbolic link"
+                    if (HardlinkUtils.is_symlink(winner.file_path) or HardlinkUtils.is_symlink(loser.file_path))
+                    else "hardlink"
+                )
+                err = (
+                    f"Safety block: Winner ({winner.file_path}) and Loser ({loser.file_path}) "
+                    f"point to the same underlying file ({link_kind}). Deletion aborted to protect data and avoid false space savings."
+                )
+                logger.warning(err)
+                pair.space_saved_bytes = 0
+                pair.status = DuplicatePairStatus.IGNORED
+                await session.commit()
+                return {"success": False, "error": err}
+
             dry_run = self.settings.DRY_RUN and not force_delete
             logger.info(
                 "Processing pair %d: %s (DryRun=%s, Force=%s)",

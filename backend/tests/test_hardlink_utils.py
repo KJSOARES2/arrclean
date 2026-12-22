@@ -124,3 +124,14 @@ class TestHardlinkUtils:
         valid_media = tmp_path / "Movie.2160p.mkv"
         valid_media.write_text("test")
         assert HardlinkUtils.is_safe_file_path(valid_media) is True
+
+    def test_is_symlink_and_are_same_file_for_symlink(self, tmp_path: Path) -> None:
+        target = tmp_path / "usenet_movie.mkv"
+        target.write_text("movie bytes")
+        link = tmp_path / "media_movie.mkv"
+        os.symlink(target, link)
+
+        assert HardlinkUtils.is_symlink(link) is True
+        assert HardlinkUtils.is_symlink(target) is False
+        assert HardlinkUtils.are_same_file(link, target) is True
+        assert HardlinkUtils.are_same_file(target, link) is True

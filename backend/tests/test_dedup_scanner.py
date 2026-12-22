@@ -349,3 +349,70 @@ def test_path_and_tag_exclusions() -> None:
     assert scanner._matches_excluded_tags(["normal", "archive"]) is True
     assert scanner._matches_excluded_tags(["hd", "favorite"]) is False
 
+
+def test_scanner_skips_same_inode_hardlinks() -> None:
+    services = MagicMock()
+    services.qbittorrent.is_configured = False
+    scanner = DedupScanner(service_manager=services, settings=Settings(DRY_RUN=True))
+
+    candidates = [
+        {
+            "record": {
+                "media_type": "movie",
+                "title": "Harry Potter (2002)",
+                "file_path": "/data/media/movies/hp.mkv",
+                "file_size_bytes": 73_500_000_000,
+                "inode_number": 987654321,
+            },
+            "score": 590.3,
+        },
+        {
+            "record": {
+                "media_type": "movie",
+                "title": "Harry Potter (2002)",
+                "file_path": "/data/usenet/movies/hp.mkv",
+                "file_size_bytes": 73_500_000_000,
+                "inode_number": 987654321,
+            },
+            "score": 590.3,
+        },
+    ]
+
+    pairs = scanner._create_pairs_from_candidates(candidates)
+    assert pairs == []
+
+
+def test_scanner_skips_symlink_pointing_to_same_file(tmp_path) -> None:
+    services = MagicMock()
+    services.qbittorrent.is_configured = False
+    scanner = DedupScanner(service_manager=services, settings=Settings(DRY_RUN=True))
+
+    target = tmp_path / "usenet_hp.mkv"
+    target.write_text("remux")
+    link = tmp_path / "media_hp.mkv"
+    link.symlink_to(target)
+
+    candidates = [
+        {
+            "record": {
+                "media_type": "movie",
+                "title": "Harry Potter (2002)",
+                "file_path": str(link),
+                "file_size_bytes": 5,
+            },
+            "score": 600.0,
+        },
+        {
+            "record": {
+                "media_type": "movie",
+                "title": "Harry Potter (2002)",
+                "file_path": str(target),
+                "file_size_bytes": 5,
+            },
+            "score": 590.0,
+        },
+    ]
+
+    pairs = scanner._create_pairs_from_candidates(candidates)
+    assert pairs == []
+

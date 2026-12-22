@@ -37,12 +37,29 @@ class HardlinkUtils:
             return 0
 
     @staticmethod
-    def are_same_file(path_a: str | Path, path_b: str | Path) -> bool:
-        """Check if two file paths point to the exact same inode."""
+    def is_symlink(file_path: str | Path) -> bool:
+        """Check if a path is a symbolic link."""
         try:
-            return os.path.samefile(path_a, path_b)
-        except (FileNotFoundError, PermissionError):
+            return os.path.islink(file_path)
+        except OSError:
             return False
+
+    @staticmethod
+    def are_same_file(path_a: str | Path, path_b: str | Path) -> bool:
+        """Check if two file paths point to the exact same inode or real target."""
+        try:
+            if os.path.samefile(path_a, path_b):
+                return True
+        except (FileNotFoundError, PermissionError, OSError):
+            pass
+        try:
+            real_a = os.path.realpath(str(path_a))
+            real_b = os.path.realpath(str(path_b))
+            if real_a and real_b and real_a == real_b:
+                return True
+        except OSError:
+            pass
+        return False
 
     @staticmethod
     def find_hardlinks_in_directory(file_path: str | Path, search_dir: str | Path) -> list[str]:
